@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="コード表">
+<meta name="robots" content="noindex, nofollow">
+<title>ギターコード表</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #f6f4ef; overflow: hidden; }
+  iframe { display: block; border: 0; width: 100%; height: 100vh; height: 100dvh; }
+  /* アプリの画面が届くまでの「読み込み中」の表示 */
+  #loading {
+    position: fixed; inset: 0; z-index: 10; background: #f6f4ef;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    color: #2f3a45; transition: opacity 0.25s;
+  }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #loading .title { font-size: 20px; font-weight: 700; }
+  #loading .sub { font-size: 14px; color: #6a737d; }
+  #loading .ring {
+    width: 34px; height: 34px; border: 3px solid #dcd8cf; border-top-color: #e8b04a;
+    border-radius: 50%; animation: spin 0.9s linear infinite;
+  }
+  #loading button {
+    font-size: 15px; padding: 9px 16px; border: 1px solid #ccc; border-radius: 10px; background: #fff; color: #1f2328;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<!-- ギターコード表の本体（Google Apps Script）。中身の更新は gas-app リポジトリの apps/guitar-chords で行う -->
+<iframe id="app" title="ギターコード表" src="https://script.google.com/macros/s/AKfycbzMl5jIlloCcT7uIjmJokxkCCMZFr0MNiswabsloLIvfPq97bKAdshdaVKNRjpzAwAs/exec"></iframe>
+<div id="loading" role="status">
+  <div class="ring"></div>
+  <div class="title">ギターコード表</div>
+  <div class="sub" id="loadingText">読み込み中…</div>
+  <button id="reload" hidden>再読み込み</button>
+</div>
+<script>
+  // 読み込み中の表示は、アプリから「準備できた」（'guitar-ready'）の知らせが来たら消す。
+  // 知らせは Google のアプリ表示用のアドレス（*.googleusercontent.com）から来たものだけ受け付ける。
+  const loading = document.getElementById('loading');
+  const hideLoading = () => loading.classList.add('done');
+  window.addEventListener('message', (ev) => {
+    let host = '';
+    try { host = new URL(ev.origin).hostname; } catch (e) { return; }
+    if (ev.data === 'guitar-ready' && /\.googleusercontent\.com$/.test(host)) hideLoading();
+  });
+  setTimeout(() => {
+    if (loading.classList.contains('done')) return;
+    document.getElementById('loadingText').textContent = '時間がかかっています…';
+    document.getElementById('reload').hidden = false;
+  }, 15000);
+  document.getElementById('reload').addEventListener('click', () => location.reload());
+  setTimeout(hideLoading, 45000);
+</script>
+</body>
+</html>
