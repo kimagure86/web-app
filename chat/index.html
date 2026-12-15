@@ -12,6 +12,8 @@
      ホーム画面のアプリ（Safari と保存場所が別）でも、開くだけでログインできる -->
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="favicon.png">
+<!-- 通知（Web Push）を受け取るには、ホーム画面のアプリとして開く必要がある -->
+<link rel="manifest" href="manifest.webmanifest">
 <style>
   html, body { margin: 0; padding: 0; height: 100%; background: #fff; overflow: hidden; }
   iframe { display: block; border: 0; width: 100%; height: 100vh; height: 100dvh; }
@@ -32,6 +34,19 @@
     font-size: 15px; padding: 9px 16px; border: 1px solid #ccc; border-radius: 10px; background: #fff; color: #1f2328;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+  /* 通知をオンにするボタンと、その結果の表示（ホーム画面のアプリで開いたときだけ出る） */
+  #push {
+    position: fixed; z-index: 5; left: 50%; transform: translateX(-50%);
+    top: calc(env(safe-area-inset-top, 0px) + 60px);
+    display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    font-size: 14px; color: #1f2328; background: #fff; border: 1px solid #d0d4da; border-radius: 999px;
+    padding: 6px 6px 6px 14px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+  }
+  #push[hidden] { display: none; }
+  #push button { font-size: 14px; border: 0; border-radius: 999px; padding: 7px 12px; white-space: nowrap; }
+  #pushOn { background: #06c755; color: #fff; font-weight: 600; }
+  #pushClose { background: transparent; color: #6a737d; padding: 7px 8px; }
 </style>
 </head>
 <body>
@@ -41,6 +56,11 @@
   <div class="ring"></div>
   <div class="sub" id="loadingText">読み込み中…</div>
   <button id="reload" hidden>再読み込み</button>
+</div>
+<div id="push" hidden>
+  <span id="pushText">メンションを通知で受け取る</span>
+  <button id="pushOn">通知をオンにする</button>
+  <button id="pushClose" aria-label="閉じる">✕</button>
 </div>
 <script>
   // # 以降（自分用のリンク・招待・再設定のリンクの記号）はチャットに渡す。# 以降はどこのサーバーにも送られない。
@@ -66,6 +86,9 @@
     if (d.chat === 'ready') hideLoading();
     else if (d.chat === 'load') ev.source.postMessage({ chat: 'data', value: localStorage.getItem(KEY) }, ev.origin);
     else if (d.chat === 'save' && typeof d.value === 'string') localStorage.setItem(KEY, d.value);
+    else if (d.chat === 'push' && typeof d.key === 'string') onPushOffer(ev, d.key);
+    else if (d.chat === 'push-done') onPushDone(d);
+    else if (d.chat === 'push-show') showPushFromSettings();
   });
   setTimeout(() => {
     if (loading.classList.contains('done')) return;
@@ -74,6 +97,80 @@
   }, 15000);
   document.getElementById('reload').addEventListener('click', () => location.reload());
   setTimeout(hideLoading, 45000);
+
+  // ---------- 通知（メンション） ----------
+  // ログインしたチャットから、通知の鍵（chat: 'push'）が届いたときだけ動く。
+  // iPhone はホーム画面のアプリでしか通知を許さないので、そうでなければ何もしない。
+  // 許可を取ったら、届け先をチャットに返し、チャットがサーバーに登録する。
+  const push = { src: null, origin: '', key: '', asked: false };
+  const pushBox = document.getElementById('push');
+  const pushText = document.getElementById('pushText');
+  const pushOn = document.getElementById('pushOn');
+  const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const keyBytes = (s) => {
+    const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+    return Uint8Array.from(b, (c) => c.charCodeAt(0));
+  };
+  const sendSub = (sub, silent) => push.src.postMessage({ chat: 'push-sub', sub: sub.toJSON(), silent }, push.origin);
+  function showPush(text, withButton) {
+    pushText.textContent = text;
+    pushOn.hidden = !withButton;
+    pushBox.hidden = false;
+  }
+  async function onPushOffer(ev, key) {
+    push.src = ev.source; push.origin = ev.origin; push.key = key;
+    if (!pushSupported) {
+      // ホーム画面のアプリなのに使えないときだけ知らせる（Safari で開いたときは何も出さない）
+      if (navigator.standalone) showPush('通知を使うには、メールの自分用のリンクを開いて、ホーム画面に追加し直してください', false);
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.register('sw.js');
+      const sub = await reg.pushManager.getSubscription();
+      if (sub && Notification.permission === 'granted') sendSub(sub, true);  // 登録し直し（新しければ確認の通知が届く）
+      else if (Notification.permission !== 'denied' && localStorage.getItem('chat.pushClosed') !== '1') showPush('メンションを通知で受け取る', true);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  function onPushDone(d) {
+    // 自動の登録し直しでは、うまくいったときは何も出さない
+    if (!d.ok) showPush('通知の登録に失敗しました：' + (d.error || ''), false);
+    else if (push.asked || d.isNew) {
+      showPush(d.isNew ? '通知をオンにしました' : '通知はオンになっています', false);
+      setTimeout(() => { pushBox.hidden = true; }, 4000);
+    }
+  }
+  pushOn.addEventListener('click', async () => {
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { showPush('通知が許可されませんでした（設定アプリの「通知」から変えられます）', false); return; }
+      const reg = await navigator.serviceWorker.register('sw.js');
+      await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription())
+        || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(push.key) });
+      showPush('登録しています…', false);
+      push.asked = true;
+      sendSub(sub, false);
+    } catch (e) {
+      showPush('通知をオンにできませんでした：' + e.message, false);
+    }
+  });
+  // ✕ で閉じたら、次からは出さない（チャットの「設定」からオンにできる）
+  document.getElementById('pushClose').addEventListener('click', () => {
+    pushBox.hidden = true;
+    if (!pushOn.hidden) localStorage.setItem('chat.pushClosed', '1');
+  });
+  // チャットの「設定」の「通知」から
+  async function showPushFromSettings() {
+    localStorage.removeItem('chat.pushClosed');
+    if (!pushSupported) { showPush('ホーム画面に追加したアイコンから開くと、通知を使えます', false); return; }
+    if (Notification.permission === 'denied') { showPush('通知が許可されていません。設定アプリの「通知」→「CTSチャット」で許可してください', false); return; }
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub && Notification.permission === 'granted') { push.asked = true; sendSub(sub, false); return; }
+    if (push.src) showPush('メンションを通知で受け取る', true);
+  }
 </script>
 </body>
 </html>
