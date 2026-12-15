@@ -8,8 +8,8 @@
 <meta name="apple-mobile-web-app-title" content="CTSチャット">
 <meta name="theme-color" content="#06c755">
 <title>チャット</title>
-<!-- ホーム画面のアイコン。全画面のアプリ（apple-mobile-web-app-capable）にはしない：
-     全画面にすると Safari と保存場所が分かれ、メールのログイン用リンク（Safari で開く）でログインしても届かなくなるため -->
+<!-- ホーム画面のアイコン。自分用のリンク（#me=...）を開いた状態で「ホーム画面に追加」すると、アイコンにそのリンクが残り、
+     ホーム画面のアプリ（Safari と保存場所が別）でも、開くだけでログインできる -->
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="favicon.png">
 <style>
@@ -43,10 +43,11 @@
   <button id="reload" hidden>再読み込み</button>
 </div>
 <script>
-  // # 以降（招待・ログイン・再設定のリンクの記号）はチャットに渡し、このページのアドレスからは消す（履歴や共有に残さないため）。
-  // # 以降はどこのサーバーにも送られない。
+  // # 以降（自分用のリンク・招待・再設定のリンクの記号）はチャットに渡す。# 以降はどこのサーバーにも送られない。
+  // 自分用のリンク（#me=...）は、ホーム画面に追加したときアイコンに残るよう、このページのアドレスにも残す。
+  // 1回だけのリンクの記号は、このページのアドレスから消す（履歴や共有に残さないため）。
   document.getElementById('app').src = 'https://script.google.com/macros/s/AKfycbyepryYm8VxX-t07XrrWZCdCzE_4WQTnuCAAtPg-wzr5pieFVwPCo4oZQvYjwBvH7Yw/exec' + location.hash;
-  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (location.hash && !/^#me=p[0-9a-f]{40}$/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
 
   // チャットからの知らせは、Google のアプリ表示用のアドレス（*.googleusercontent.com）から来たものだけ受け付ける。
   //  ready … 読み込み中の表示を消す
