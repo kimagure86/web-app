@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ストック">
+<meta name="robots" content="noindex, nofollow">
+<title>ストック</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #eef2ee; }
+  iframe { display: block; border: 0; width: 100%; height: 100vh; height: 100dvh; }
+  /* アプリの画面が届くまでの「読み込み中」の表示 */
+  #loading {
+    position: fixed; inset: 0; z-index: 10; background: #eef2ee;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    color: #1f2a24; transition: opacity 0.25s;
+  }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #loading .title { font-size: 20px; font-weight: 700; letter-spacing: 0.1em; }
+  #loading .sub { font-size: 14px; color: #66736b; }
+  #loading .ring {
+    width: 36px; height: 36px; border: 3px solid #d9e1db; border-top-color: #2f7a5b;
+    border-radius: 50%; animation: spin 0.9s linear infinite;
+  }
+  #loading button {
+    font-size: 15px; padding: 9px 16px; border: 1px solid #c9d3cc; border-radius: 10px; background: #fff; color: #1f2a24;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  /* 通知をオンにするボタンと、その結果の表示（持ち主のリンクで開いたときだけ出る） */
+  #push {
+    position: fixed; z-index: 5; left: 50%; transform: translateX(-50%);
+    top: calc(env(safe-area-inset-top, 0px) + 10px);
+    display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    font-size: 14px; color: #1f2a24; background: #fff; border: 1px solid #c9d3cc; border-radius: 999px;
+    padding: 6px 6px 6px 14px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+  }
+  #push[hidden] { display: none; }
+  #push button { font-size: 14px; border: 0; border-radius: 999px; padding: 7px 12px; }
+  #pushOn { background: #2f7a5b; color: #fff; font-weight: 600; }
+  #pushClose { background: transparent; color: #66736b; padding: 7px 8px; }
+</style>
+</head>
+<body>
+<!-- ストックアプリ本体（Google Apps Script）。中身の更新は gas-app リポジトリの apps/stock で行う -->
+<iframe id="app" title="ストック"></iframe>
+<div id="loading" role="status">
+  <div class="ring"></div>
+  <div class="title">ストック</div>
+  <div class="sub" id="loadingText">読み込み中…</div>
+  <button id="reload" hidden>再読み込み</button>
+</div>
+<div id="push" hidden>
+  <span id="pushText">買うもののお知らせを通知で受け取る</span>
+  <button id="pushOn">通知をオンにする</button>
+  <button id="pushClose" aria-label="閉じる">✕</button>
+</div>
+<script>
+  // 自分のアドレスの # 以降を、そのままアプリへ渡す（# 以降はどこのサーバーにも送られない）。
+  // このページでは # 以降の中身を読んだり、記録したり、ほかへ送ったりしない。
+  document.getElementById('app').src = 'https://script.google.com/macros/s/AKfycbwSFngAU1ueMHHEZCDTpaCwsKNxNj4E3VbBcpamp5fapLsD-j5-NuRgzNI988cmLgW81A/exec' + location.hash;
+
+  // アプリからの知らせは Google のアプリ表示用のアドレス（*.googleusercontent.com）から来たものだけ受け付ける
+  const fromApp = (ev) => {
+    try { return /\.googleusercontent\.com$/.test(new URL(ev.origin).hostname); } catch (e) { return false; }
+  };
+  const app = { src: null, origin: '' };
+
+  // 読み込み中の表示は、アプリから「準備できた」（'stock-ready'）の知らせが来たら消す
+  const loading = document.getElementById('loading');
+  const hideLoading = () => loading.classList.add('done');
+  window.addEventListener('message', (ev) => {
+    if (ev.data === 'stock-ready' && fromApp(ev)) {
+      app.src = ev.source; app.origin = ev.origin;
+      hideLoading();
+    }
+  });
+  // 時間がかかっているときは再読み込みできるようにする
+  setTimeout(() => {
+    if (loading.classList.contains('done')) return;
+    document.getElementById('loadingText').textContent = '時間がかかっています…';
+    document.getElementById('reload').hidden = false;
+  }, 15000);
+  document.getElementById('reload').addEventListener('click', () => location.reload());
+  // 知らせが届かなかった場合でも、いつまでもアプリを隠さないようにする
+  setTimeout(hideLoading, 45000);
+
+  // ---------- 通知 ----------
+  // 持ち主のリンクで開いたアプリから、通知の鍵（'stock-push'）が届いたときだけ動く。
+  // ホーム画面に追加して開いたときだけ iPhone は通知を許すので、そうでなければ何もしない。
+  // 許可を取ったら、届け先をアプリに返し、アプリが登録する。
+  const push = { key: '', asked: false };
+  const pushBox = document.getElementById('push');
+  const pushText = document.getElementById('pushText');
+  const pushOn = document.getElementById('pushOn');
+  const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const keyBytes = (s) => {
+    const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+    return Uint8Array.from(b, (c) => c.charCodeAt(0));
+  };
+  const toApp = (msg) => { if (app.src) app.src.postMessage(msg, app.origin); };
+  const sendSub = (sub, silent) => toApp({ type: 'stock-push-sub', sub: sub.toJSON(), silent });
+  function showPush(text, withButton) {
+    pushText.textContent = text;
+    pushOn.hidden = !withButton;
+    pushBox.hidden = false;
+  }
+
+  window.addEventListener('message', async (ev) => {
+    if (!fromApp(ev) || !ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type === 'stock-push') {
+      app.src = ev.source; app.origin = ev.origin; push.key = ev.data.publicKey;
+      if (!pushSupported) {
+        // ホーム画面のアプリなのに使えないときだけ知らせる（Safari で開いたときは何も出さない）
+        if (navigator.standalone) showPush('この画面では通知を使えません。ホーム画面のアイコンを消して、追加し直してください', false);
+        return;
+      }
+      try {
+        const reg = await navigator.serviceWorker.register('sw.js');
+        const sub = await reg.pushManager.getSubscription();
+        if (sub && Notification.permission === 'granted') sendSub(sub, true);  // 登録し直し（新しければ確認の通知が届く）
+        else if (Notification.permission !== 'denied') showPush('買うもののお知らせを通知で受け取る', true);
+      } catch (e) {
+        console.error(e);
+      }
+    } else if (ev.data.type === 'stock-push-done') {
+      // 自動の登録し直しでは、うまくいったときは何も出さない
+      if (!ev.data.ok) showPush('通知の登録に失敗しました：' + (ev.data.error || ''), false);
+      else if (push.asked || ev.data.isNew) {
+        showPush(ev.data.isNew ? '通知をオンにしました' : '通知はオンになっています', false);
+        setTimeout(() => { pushBox.hidden = true; }, 4000);
+      }
+    }
+  });
+
+  // 開いているときに通知が押されたら、アプリで買うものリストを開く
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      if (!ev.data || ev.data.type !== 'stock-open') return;
+      toApp({ type: 'stock-open' });
+    });
+  }
+
+  pushOn.addEventListener('click', async () => {
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { showPush('通知が許可されませんでした（設定アプリの「通知」から変えられます）', false); return; }
+      const reg = await navigator.serviceWorker.register('sw.js');
+      await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription())
+        || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(push.key) });
+      showPush('登録しています…', false);
+      push.asked = true;
+      sendSub(sub, false);
+    } catch (e) {
+      showPush('通知をオンにできませんでした：' + e.message, false);
+    }
+  });
+  document.getElementById('pushClose').addEventListener('click', () => { pushBox.hidden = true; });
+</script>
+</body>
+</html>
