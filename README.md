@@ -10,6 +10,7 @@ Google Apps Script で作ったウェブアプリを、Google の注意書きの
 | `kiatsu/` | 金沢の気圧 | https://kimagure86.github.io/web-app/kiatsu/ |
 | `meishi/` | 名刺 | https://kimagure86.github.io/web-app/meishi/ |
 | `chat/` | チャット | https://kimagure86.github.io/web-app/chat/ |
+| `tsundoku/` | 積読 | https://kimagure86.github.io/web-app/tsundoku/ |
 
 以前のアドレス（`kimagure86/kiatsu`・`kimagure86/meishi`・`kimagure86/chat` のページ）は、ここへ転送するページとして残している。
 配った名刺のリンクや送ったメールのリンクが開けるように、消さないこと。
