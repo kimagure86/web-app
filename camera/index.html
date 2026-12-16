@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="無音カメラ">
+<meta name="theme-color" content="#000000">
+<meta name="robots" content="noindex, nofollow">
+<title>無音カメラ</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  /* 無音カメラ：ブラウザのカメラ映像から1コマを切り出して写真にする。シャッター音は鳴らない。
+     このページだけで完結する（Apps Script もサーバーも使わない）。写真は端末の中（IndexedDB）にだけ置く。 */
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    touch-action: manipulation; -webkit-user-select: none; user-select: none;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+
+  #app {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  /* 上の帯：縦横比・グリッド */
+  #top { display: flex; justify-content: center; align-items: center; gap: 8px; height: 48px; flex: none; }
+  .chip {
+    font-size: 13px; padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,0.12); color: #ddd;
+  }
+  .chip.on { background: #ffd45a; color: #000; font-weight: 600; }
+
+  /* プレビュー */
+  #stage { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; min-height: 0; }
+  #frame { position: relative; overflow: hidden; background: #111; touch-action: none; }
+  #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #video.mirror { transform: scaleX(-1); }
+  #grid { position: absolute; inset: 0; pointer-events: none; display: none; }
+  #grid.on { display: block; }
+  #grid i { position: absolute; background: rgba(255,255,255,0.35); }
+  #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  #flash.go { animation: flash 0.25s ease-out; }
+  @keyframes flash { from { opacity: 0.75; } to { opacity: 0; } }
+  #zoomLabel {
+    position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+    font-size: 13px; padding: 4px 10px; border-radius: 999px; background: rgba(0,0,0,0.5);
+    opacity: 0; transition: opacity 0.3s; pointer-events: none;
+  }
+  #zoomLabel.show { opacity: 1; }
+  #msg {
+    position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; padding: 24px; text-align: center; font-size: 15px; line-height: 1.7; color: #ddd;
+  }
+  #msg.show { display: flex; }
+  #msg button { padding: 10px 20px; border-radius: 12px; background: #ffd45a; color: #000; font-weight: 600; }
+
+  /* ズームの段 */
+  #zooms { display: flex; justify-content: center; gap: 10px; height: 44px; align-items: center; flex: none; }
+  #zooms button {
+    width: 38px; height: 38px; border-radius: 50%; background: rgba(255,255,255,0.12); font-size: 12px; color: #ddd;
+  }
+  #zooms button.on { color: #ffd45a; font-weight: 700; background: rgba(255,255,255,0.2); }
+
+  /* 下の帯：撮った写真・シャッター・カメラ切り替え */
+  #bottom {
+    display: flex; align-items: center; justify-content: space-between; height: 104px; flex: none; padding: 0 28px;
+  }
+  #thumbBtn {
+    width: 54px; height: 54px; border-radius: 10px; overflow: hidden; position: relative;
+    background: #222; border: 2px solid rgba(255,255,255,0.6);
+  }
+  #thumbBtn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #thumbBtn.pop { animation: pop 0.3s ease-out; }
+  @keyframes pop { 50% { transform: scale(1.15); } }
+  #count {
+    position: absolute; right: -2px; top: -2px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px;
+    background: #ffd45a; color: #000; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center;
+  }
+  #shutter {
+    width: 76px; height: 76px; border-radius: 50%; border: 5px solid #fff; padding: 4px;
+  }
+  #shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: #fff; transition: transform 0.08s; }
+  #shutter:active span, #shutter.press span { transform: scale(0.88); background: #ddd; }
+  #shutter:disabled { opacity: 0.4; }
+  #flip { width: 54px; height: 54px; border-radius: 50%; background: rgba(255,255,255,0.12); display: flex; align-items: center; justify-content: center; }
+  #flip svg { width: 28px; height: 28px; }
+
+  /* 撮った写真の一覧 */
+  .sheet {
+    position: fixed; inset: 0; background: #000; display: none; flex-direction: column; z-index: 20;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .sheet.show { display: flex; }
+  .bar { display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 14px; flex: none; gap: 10px; }
+  .bar .title { font-size: 16px; font-weight: 600; }
+  .link { color: #ffd45a; font-size: 16px; padding: 8px 4px; }
+  .link.danger { color: #ff6b6b; }
+  .link:disabled { opacity: 0.35; }
+  #gridList {
+    flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 2px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; align-content: start;
+  }
+  #gridList button { position: relative; aspect-ratio: 1; overflow: hidden; background: #222; }
+  #gridList img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #gridList .saved {
+    position: absolute; right: 4px; bottom: 4px; font-size: 11px; padding: 1px 6px; border-radius: 8px;
+    background: rgba(0,0,0,0.6); color: #9be59b;
+  }
+  #empty { color: #888; text-align: center; padding: 40px 20px; font-size: 15px; grid-column: 1 / -1; }
+  .note { flex: none; font-size: 12px; color: #888; text-align: center; padding: 8px 16px 12px; line-height: 1.6; }
+
+  /* 1枚の表示 */
+  #viewImgWrap { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 4px; }
+  #viewImg { max-width: 100%; max-height: 100%; object-fit: contain; -webkit-user-select: auto; user-select: auto; }
+  #viewInfo { flex: none; text-align: center; font-size: 12px; color: #999; height: 20px; }
+  .actions { flex: none; display: flex; justify-content: space-around; padding: 10px 12px 14px; gap: 10px; }
+  .actions button { flex: 1; padding: 13px 0; border-radius: 12px; font-size: 16px; font-weight: 600; background: rgba(255,255,255,0.12); }
+  .actions .primary { background: #ffd45a; color: #000; }
+  .actions .danger { color: #ff6b6b; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: calc(130px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: rgba(40,40,40,0.95); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px;
+    z-index: 50; opacity: 0; transition: opacity 0.25s; pointer-events: none; max-width: 86vw; text-align: center;
+  }
+  #toast.show { opacity: 1; }
+  #err {
+    position: fixed; left: 8px; right: 8px; top: calc(8px + env(safe-area-inset-top)); z-index: 60; display: none;
+    background: #5a1d1d; color: #fff; font-size: 12px; padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; word-break: break-all;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="top">
+    <button class="chip" data-aspect="4:3">4:3</button>
+    <button class="chip" data-aspect="1:1">1:1</button>
+    <button class="chip" data-aspect="16:9">16:9</button>
+    <button class="chip" id="gridBtn">グリッド</button>
+  </div>
+  <div id="stage">
+    <div id="frame">
+      <video id="video" playsinline muted autoplay></video>
+      <div id="grid"><i style="left:33.333%;top:0;bottom:0;width:1px"></i><i style="left:66.666%;top:0;bottom:0;width:1px"></i><i style="top:33.333%;left:0;right:0;height:1px"></i><i style="top:66.666%;left:0;right:0;height:1px"></i></div>
+      <div id="flash"></div>
+      <div id="zoomLabel"></div>
+    </div>
+    <div id="msg"><div id="msgText">カメラを準備しています…</div><button id="retry" hidden>カメラを使う</button></div>
+  </div>
+  <div id="zooms"></div>
+  <div id="bottom">
+    <button id="thumbBtn" aria-label="撮った写真"><span id="count" hidden></span></button>
+    <button id="shutter" aria-label="撮影" disabled><span></span></button>
+    <button id="flip" aria-label="カメラを切り替え">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9.5 12.5a3 3 0 0 1 5-1.5l1 1"/><path d="M15.5 10.5v1.5H14"/><path d="M14.5 14.5a3 3 0 0 1-5 1.5l-1-1"/><path d="M8.5 16.5V15H10"/>
+      </svg>
+    </button>
+  </div>
+</div>
+
+<div class="sheet" id="gallery">
+  <div class="bar">
+    <button class="link" id="galleryClose">‹ カメラ</button>
+    <span class="title" id="galleryTitle">撮った写真</span>
+    <button class="link" id="saveAll">まとめて保存</button>
+  </div>
+  <div id="gridList"></div>
+  <div class="note">
+    写真はこの端末のこのページの中にだけあります。「保存」で写真アプリに入れてください（共有の画面で「画像を保存」）。<br>
+    <button class="link danger" id="deleteSaved" style="font-size:13px">保存済みの写真をここから消す</button>
+  </div>
+</div>
+
+<div class="sheet" id="viewer">
+  <div class="bar">
+    <button class="link" id="viewerClose">‹ 一覧</button>
+    <span class="title" id="viewerTitle"></span>
+    <span style="width:60px"></span>
+  </div>
+  <div id="viewImgWrap"><img id="viewImg" alt=""></div>
+  <div id="viewInfo"></div>
+  <div class="actions">
+    <button class="danger" id="viewDelete">削除</button>
+    <button class="primary" id="viewSave">写真に保存</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+<div id="err"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // iPhone では開発者ツールが使えないので、起きたエラーは画面に出す
+  var errBox = document.getElementById('err');
+  function showError(text) {
+    errBox.textContent = 'エラー：' + text;
+    errBox.style.display = 'block';
+    setTimeout(function () { errBox.style.display = 'none'; }, 8000);
+  }
+  window.addEventListener('error', function (e) { showError(e.message || String(e.error)); });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e.reason; showError(r && r.message ? r.message : String(r));
+  });
+
+  var $ = function (id) { return document.getElementById(id); };
+  var video = $('video'), frame = $('frame'), stage = $('stage');
+
+  // ---- 設定（縦横比・グリッド・前後のカメラ）は端末に覚えておく ----
+  var settings = { aspect: '4:3', grid: false, facing: 'environment' };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem('silentCamera') || '{}')); } catch (e) {}
+  function saveSettings() { try { localStorage.setItem('silentCamera', JSON.stringify(settings)); } catch (e) {} }
+
+  function toast(text) {
+    var t = $('toast'); t.textContent = text; t.classList.add('show');
+    clearTimeout(toast.timer); toast.timer = setTimeout(function () { t.classList.remove('show'); }, 2200);
+  }
+
+  // ---- 写真の置き場所（IndexedDB）。ページを閉じても、保存するまで残る ----
+  var db = null;
+  function openDb() {
+    return new Promise(function (resolve, reject) {
+      var req = indexedDB.open('silent-camera', 1);
+      req.onupgradeneeded = function () { req.result.createObjectStore('photos', { keyPath: 'id' }); };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+  function tx(mode, fn) {
+    return new Promise(function (resolve, reject) {
+      var t = db.transaction('photos', mode); var store = t.objectStore('photos'); var out = fn(store);
+      t.oncomplete = function () { resolve(out && out.result); };
+      t.onerror = function () { reject(t.error); };
+    });
+  }
+  var photos = []; // { id, blob, time, w, h, saved, url }
+
+  function loadPhotos() {
+    return tx('readonly', function (s) { return s.getAll(); }).then(function (list) {
+      photos = (list || []).sort(function (a, b) { return a.time - b.time; });
+      photos.forEach(function (p) { p.url = URL.createObjectURL(p.blob); });
+    });
+  }
+  function putPhoto(p) {
+    return tx('readwrite', function (s) { s.put({ id: p.id, blob: p.blob, time: p.time, w: p.w, h: p.h, saved: !!p.saved }); });
+  }
+  function deletePhotos(list) {
+    return tx('readwrite', function (s) { list.forEach(function (p) { s.delete(p.id); }); }).then(function () {
+      list.forEach(function (p) { URL.revokeObjectURL(p.url); });
+      photos = photos.filter(function (p) { return list.indexOf(p) < 0; });
+    });
+  }
+
+  // ---- カメラ ----
+  var stream = null, track = null, zoomCaps = null, zoom = 1;
+
+  function stopCamera() {
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null; track = null;
+  }
+
+  function setMsg(text, showRetry) {
+    $('msgText').textContent = text;
+    $('retry').hidden = !showRetry;
+    $('msg').classList.toggle('show', !!text);
+  }
+
+  function startCamera() {
+    stopCamera();
+    $('shutter').disabled = true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setMsg('このブラウザではカメラを使えません。iPhone の Safari で開いてください。', false);
+      return Promise.resolve();
+    }
+    setMsg('カメラを準備しています…', false);
+    // できるだけ大きな画像で受け取る（iPhone は 4032×3024 まで出せることが多い）
+    var size = { width: { ideal: 4032 }, height: { ideal: 3024 } };
+    var byFacing = { audio: false, video: Object.assign({ facingMode: { ideal: settings.facing } }, size) };
+    var first = byFacing;
+    // 背面は、超広角つきのまとめたカメラ（0.5× まで使える）を覚えていればそれを使う
+    if (settings.facing === 'environment' && settings.backId) {
+      first = { audio: false, video: Object.assign({ deviceId: { exact: settings.backId } }, size) };
+    }
+    return navigator.mediaDevices.getUserMedia(first).catch(function (e) {
+      if (first === byFacing || (e && e.name === 'NotAllowedError')) throw e;
+      settings.backId = ''; saveSettings();
+      return navigator.mediaDevices.getUserMedia(byFacing);
+    }).then(function (s) {
+      stream = s; track = s.getVideoTracks()[0];
+      video.srcObject = s;
+      video.classList.toggle('mirror', settings.facing === 'user');
+      return video.play().catch(function () {});
+    }).then(function () {
+      setMsg('', false);
+      setupZoom();
+      layout();
+      $('shutter').disabled = false;
+    }).catch(function (e) {
+      var name = e && e.name;
+      if (name === 'NotAllowedError') {
+        setMsg('カメラの使用が許可されていません。\n「カメラを使う」を押して「許可」を選んでください。\n出てこないときは、設定アプリ → アプリ → Safari → カメラ を「確認」か「許可」にしてください。', true);
+      } else {
+        setMsg('カメラを開けませんでした（' + (name || e) + '）。', true);
+      }
+    });
+  }
+
+  // ズーム：iPhone の Safari はカメラのズームを指定できる（できない端末では段を出さない）
+  function setupZoom() {
+    var box = $('zooms'); box.innerHTML = '';
+    zoomCaps = null;
+    var caps = track && track.getCapabilities ? track.getCapabilities() : {};
+    if (!caps.zoom || !(caps.zoom.max > caps.zoom.min)) return;
+    zoomCaps = caps.zoom;
+    var st = track.getSettings ? track.getSettings() : {};
+    zoom = st.zoom || zoomCaps.min;
+    // 1× の位置：背面の複数レンズの端末では最小が超広角（0.5×）になる
+    var base = baseZoom();
+    var marks = [];
+    [0.5, 1, 2, 3, 5].forEach(function (m) {
+      var v = m * base;
+      if (v >= zoomCaps.min - 0.01 && v <= zoomCaps.max + 0.01) marks.push(m);
+    });
+    marks.forEach(function (m) {
+      var b = document.createElement('button');
+      b.textContent = (m === 0.5 ? '.5' : m) + '×';
+      b.dataset.mult = m;
+      b.addEventListener('click', function () { setZoom(m * base); });
+      box.appendChild(b);
+    });
+    // 背面カメラは標準カメラと同じ 1× から始める
+    setZoom(settings.facing === 'environment' ? Math.max(zoomCaps.min, base) : zoomCaps.min, true);
+  }
+  // 超広角つきのまとめたカメラ（トリプル・デュアル広角）は、ズームの値 1 が超広角（0.5×）、2 が標準の 1×
+  var WIDE_SET = /トリプル|デュアル広角|Triple|Dual Wide/i;
+  function baseZoom() {
+    if (track && WIDE_SET.test(track.label || '') && zoomCaps && zoomCaps.max >= 2) return 2;
+    return zoomCaps ? Math.max(1, zoomCaps.min) : 1;
+  }
+
+  function setZoom(v, quiet) {
+    if (!zoomCaps || !track) return;
+    v = Math.min(zoomCaps.max, Math.max(zoomCaps.min, v));
+    zoom = v;
+    track.applyConstraints({ advanced: [{ zoom: v }] }).catch(function () {});
+    var mult = v / baseZoom();
+    var label = (Math.round(mult * 10) / 10) + '×';
+    Array.prototype.forEach.call($('zooms').children, function (b) {
+      b.classList.toggle('on', Math.abs(Number(b.dataset.mult) - mult) < 0.05);
+    });
+    if (!quiet) {
+      var z = $('zoomLabel'); z.textContent = label; z.classList.add('show');
+      clearTimeout(setZoom.timer); setZoom.timer = setTimeout(function () { z.classList.remove('show'); }, 900);
+    }
+  }
+
+  // 2本指で広げる・つまむとズーム
+  var pinch = null;
+  function dist(t) { var dx = t[0].clientX - t[1].clientX, dy = t[0].clientY - t[1].clientY; return Math.sqrt(dx * dx + dy * dy); }
+  frame.addEventListener('touchstart', function (e) {
+    if (e.touches.length === 2 && zoomCaps) { pinch = { d: dist(e.touches), z: zoom }; e.preventDefault(); }
+  }, { passive: false });
+  frame.addEventListener('touchmove', function (e) {
+    if (pinch && e.touches.length === 2) { setZoom(pinch.z * dist(e.touches) / pinch.d); e.preventDefault(); }
+  }, { passive: false });
+  frame.addEventListener('touchend', function (e) { if (e.touches.length < 2) pinch = null; });
+  // ページ全体の拡大（ピンチ）を止める
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+
+  // 縦横比：画面の向きに合わせて、縦長なら 3:4・9:16 にする
+  function ratioFor(landscape) {
+    var a = settings.aspect === '1:1' ? 1 : settings.aspect === '16:9' ? 16 / 9 : 4 / 3;
+    return landscape ? a : 1 / a;
+  }
+  function layout() {
+    var W = stage.clientWidth, H = stage.clientHeight;
+    var landscape = video.videoWidth ? video.videoWidth > video.videoHeight : W > H;
+    var r = ratioFor(landscape); // 幅 / 高さ
+    var w = W, h = W / r;
+    if (h > H) { h = H; w = H * r; }
+    frame.style.width = Math.floor(w) + 'px';
+    frame.style.height = Math.floor(h) + 'px';
+  }
+  window.addEventListener('resize', layout);
+  video.addEventListener('loadedmetadata', layout);
+  video.addEventListener('resize', layout);
+
+  // ---- 撮影：映像の1コマを切り出すだけなので、音は鳴らない ----
+  var canvas = document.createElement('canvas');
+  function capture() {
+    if (!track || !video.videoWidth) return;
+    var vw = video.videoWidth, vh = video.videoHeight;
+    var r = ratioFor(vw > vh);
+    var sw = vw, sh = vw / r;
+    if (sh > vh) { sh = vh; sw = vh * r; }
+    sw = Math.round(sw); sh = Math.round(sh);
+    var sx = Math.round((vw - sw) / 2), sy = Math.round((vh - sh) / 2);
+    canvas.width = sw; canvas.height = sh;
+    var ctx = canvas.getContext('2d');
+    ctx.save();
+    if (settings.facing === 'user') { ctx.translate(sw, 0); ctx.scale(-1, 1); } // 自撮りは画面の見え方のまま
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+    ctx.restore();
+
+    var f = $('flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+    canvas.toBlob(function (blob) {
+      if (!blob) { showError('画像を作れませんでした'); return; }
+      var now = Date.now();
+      var p = { id: now + '-' + Math.random().toString(36).slice(2, 7), blob: blob, time: now, w: sw, h: sh, saved: false };
+      p.url = URL.createObjectURL(blob);
+      photos.push(p);
+      updateThumb(true);
+      putPhoto(p).catch(function (e) { showError('写真を端末に置けませんでした：' + (e && e.message)); });
+    }, 'image/jpeg', 0.92);
+  }
+  var shutter = $('shutter');
+  shutter.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    if (shutter.disabled) return;
+    shutter.classList.add('press');
+    capture();
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) {
+    shutter.addEventListener(n, function () { shutter.classList.remove('press'); });
+  });
+
+  function updateThumb(pop) {
+    var btn = $('thumbBtn'), last = photos[photos.length - 1];
+    var img = btn.querySelector('img');
+    if (last) {
+      if (!img) { img = document.createElement('img'); img.alt = ''; btn.insertBefore(img, btn.firstChild); }
+      img.src = last.url;
+    } else if (img) { img.remove(); }
+    var unsaved = photos.filter(function (p) { return !p.saved; }).length;
+    $('count').hidden = !unsaved; $('count').textContent = unsaved;
+    if (pop) { btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); }
+  }
+
+  // ---- 上の帯 ----
+  function updateTop() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-aspect]'), function (b) {
+      b.classList.toggle('on', b.dataset.aspect === settings.aspect);
+    });
+    $('gridBtn').classList.toggle('on', settings.grid);
+    $('grid').classList.toggle('on', settings.grid);
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-aspect]'), function (b) {
+    b.addEventListener('click', function () { settings.aspect = b.dataset.aspect; saveSettings(); updateTop(); layout(); });
+  });
+  $('gridBtn').addEventListener('click', function () { settings.grid = !settings.grid; saveSettings(); updateTop(); });
+  $('flip').addEventListener('click', function () {
+    settings.facing = settings.facing === 'user' ? 'environment' : 'user'; saveSettings(); startCamera();
+  });
+  $('retry').addEventListener('click', startCamera);
+
+  // ---- 写真に保存：共有の画面（「画像を保存」で写真アプリへ） ----
+  function fileName(p) {
+    var d = new Date(p.time), z = function (n) { return (n < 10 ? '0' : '') + n; };
+    return 'IMG_' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '_' + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + '_' + p.id.slice(-3) + '.jpg';
+  }
+  function share(list) {
+    var files = list.map(function (p) { return new File([p.blob], fileName(p), { type: 'image/jpeg', lastModified: p.time }); });
+    if (navigator.canShare && navigator.canShare({ files: files })) {
+      return navigator.share({ files: files }).then(function () {
+        list.forEach(function (p) { p.saved = true; putPhoto(p); });
+        toast(list.length > 1 ? list.length + '枚を渡しました' : '渡しました');
+        renderGallery(); updateThumb(false);
+      }).catch(function (e) {
+        if (e && e.name === 'AbortError') return;
+        showError('共有できませんでした：' + (e && e.message));
+      });
+    }
+    // 共有できないブラウザ：画像を新しいタブで開く（長押しで保存）
+    window.open(list[0].url, '_blank');
+    return Promise.resolve();
+  }
+
+  // ---- 一覧 ----
+  function renderGallery() {
+    var box = $('gridList'); box.innerHTML = '';
+    if (!photos.length) {
+      var em = document.createElement('div'); em.id = 'empty'; em.textContent = 'まだ写真がありません'; box.appendChild(em);
+    }
+    photos.slice().reverse().forEach(function (p) {
+      var b = document.createElement('button');
+      var img = document.createElement('img'); img.src = p.url; img.alt = ''; img.loading = 'lazy'; b.appendChild(img);
+      if (p.saved) { var s = document.createElement('span'); s.className = 'saved'; s.textContent = '✓ 保存'; b.appendChild(s); }
+      b.addEventListener('click', function () { openViewer(p); });
+      box.appendChild(b);
+    });
+    var unsaved = photos.filter(function (p) { return !p.saved; });
+    $('galleryTitle').textContent = '撮った写真（' + photos.length + '）';
+    $('saveAll').disabled = !unsaved.length;
+    $('saveAll').textContent = unsaved.length ? '未保存' + unsaved.length + '枚を保存' : 'まとめて保存';
+    $('deleteSaved').disabled = !photos.some(function (p) { return p.saved; });
+  }
+  $('thumbBtn').addEventListener('click', function () { renderGallery(); $('gallery').classList.add('show'); });
+  $('galleryClose').addEventListener('click', function () { $('gallery').classList.remove('show'); });
+  $('saveAll').addEventListener('click', function () {
+    var unsaved = photos.filter(function (p) { return !p.saved; });
+    if (unsaved.length) share(unsaved);
+  });
+  $('deleteSaved').addEventListener('click', function () {
+    var saved = photos.filter(function (p) { return p.saved; });
+    if (!saved.length) return;
+    if (!confirm('保存済みの ' + saved.length + ' 枚をこの一覧から消します。写真アプリに保存したものは消えません。')) return;
+    deletePhotos(saved).then(function () { renderGallery(); updateThumb(false); });
+  });
+
+  // ---- 1枚の表示 ----
+  var current = null;
+  function openViewer(p) {
+    current = p;
+    $('viewImg').src = p.url;
+    var d = new Date(p.time);
+    $('viewerTitle').textContent = (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2);
+    $('viewInfo').textContent = p.w + '×' + p.h + (p.saved ? '　✓ 保存済み' : '');
+    $('viewer').classList.add('show');
+  }
+  $('viewerClose').addEventListener('click', function () { $('viewer').classList.remove('show'); renderGallery(); });
+  $('viewSave').addEventListener('click', function () {
+    if (current) share([current]).then(function () { if (current) openViewer(current); });
+  });
+  $('viewDelete').addEventListener('click', function () {
+    if (!current) return;
+    if (!current.saved && !confirm('まだ保存していない写真です。削除しますか？')) return;
+    deletePhotos([current]).then(function () {
+      current = null; $('viewer').classList.remove('show'); renderGallery(); updateThumb(false);
+    });
+  });
+
+  // ---- 画面を離れたらカメラを止め、戻ったら再開 ----
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { stopCamera(); }
+    else if (!stream) { startCamera(); }
+  });
+
+  // 背面に超広角つきのまとめたカメラがあれば、次からそれを使う（料理を真上から撮るときなどに 0.5× が使える）
+  function findWideSet() {
+    if (settings.backId || settings.facing !== 'environment' || !track || WIDE_SET.test(track.label || '')) return Promise.resolve();
+    if (!navigator.mediaDevices.enumerateDevices) return Promise.resolve();
+    return navigator.mediaDevices.enumerateDevices().then(function (list) {
+      var d = list.filter(function (d) { return d.kind === 'videoinput' && WIDE_SET.test(d.label); })[0];
+      if (d && d.deviceId) { settings.backId = d.deviceId; saveSettings(); return startCamera(); }
+    }).catch(function () {});
+  }
+
+  updateTop();
+  layout();
+  openDb().then(function (d) { db = d; return loadPhotos(); })
+    .catch(function (e) { showError('写真の置き場所を開けませんでした：' + (e && e.message)); })
+    .then(function () { updateThumb(false); });
+  // レンズの名前はカメラの許可のあとでないと読めないので、開いてから探す
+  startCamera().then(findWideSet);
+})();
+</script>
+</body>
+</html>
