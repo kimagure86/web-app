@@ -7,13 +7,21 @@
 <meta name="referrer" content="no-referrer">
 <title>名刺</title>
 <script>
-  // ホーム画面のアイコン：配布リンク（?c= つき。相手用）は似顔絵、自分用のリンクは青い名刺。
+  // ホーム画面のアイコンと名前：配布リンク（?c= つき。相手用）は似顔絵、自分用のリンクは青い名刺。
   // iPhone は読み込んだときのアイコンを使うので、あとから切り替えず、ここで1つに決める。
   (function () {
+    var share = /[?&]c=/.test(location.search);
     var link = document.createElement('link');
     link.rel = 'apple-touch-icon';
-    link.href = /[?&]c=/.test(location.search) ? 'icon-face.png' : 'apple-touch-icon.png';
+    link.href = share ? 'icon-face.png' : 'apple-touch-icon.png';
     document.head.appendChild(link);
+    // ホーム画面に追加したときの名前も、相手用と自分用で分ける
+    var name = share ? 'ささきの名刺' : '名刺アプリ';
+    var meta = document.createElement('meta');
+    meta.name = 'apple-mobile-web-app-title';
+    meta.content = name;
+    document.head.appendChild(meta);
+    document.title = name;
   })();
 </script>
 <link rel="icon" type="image/png" href="favicon.png">
