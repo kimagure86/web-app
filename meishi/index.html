@@ -13,7 +13,7 @@
     var share = /[?&]c=/.test(location.search);
     var link = document.createElement('link');
     link.rel = 'apple-touch-icon';
-    link.href = share ? 'icon-face.png' : 'apple-touch-icon.png';
+    link.href = share ? 'icon-face.png' : 'icon-mine.png';
     document.head.appendChild(link);
     // ホーム画面に追加したときの名前も、相手用と自分用で分ける
     var name = share ? 'ささきの名刺' : '名刺アプリ';
