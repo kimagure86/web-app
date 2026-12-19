@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <title>名刺</title>
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" id="touchIcon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="favicon.png">
 <style>
   html, body { margin: 0; padding: 0; height: 100%; background: #ebe8e3; overflow: hidden; }
@@ -28,6 +28,31 @@
     font-size: 15px; padding: 9px 16px; border: 1px solid #ccc; border-radius: 10px; background: #fff; color: #1f2328;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ホーム画面に追加：アイコンを選ぶ画面 */
+  #home {
+    position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.35);
+    display: flex; align-items: flex-end; justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #1f2328;
+  }
+  #home[hidden] { display: none; }
+  #home .sheet {
+    width: 100%; max-width: 480px; background: #fff; border-radius: 18px 18px 0 0;
+    padding: 20px 20px max(20px, env(safe-area-inset-bottom)); box-sizing: border-box;
+  }
+  #home h2 { margin: 0 0 14px; font-size: 18px; }
+  #home .icons { display: flex; gap: 14px; justify-content: center; margin-bottom: 16px; }
+  #home .icons button {
+    width: 76px; height: 76px; padding: 0; border: 3px solid transparent; border-radius: 20px; background: none;
+  }
+  #home .icons button.on { border-color: #2f7cf6; }
+  #home .icons img { width: 100%; height: 100%; border-radius: 16px; display: block; }
+  #home ol { margin: 0 0 16px; padding-left: 1.4em; font-size: 15px; line-height: 1.7; }
+  #home .share { display: inline-block; vertical-align: -4px; }
+  #home .note { font-size: 12px; color: #6b6358; margin: 0 0 14px; }
+  #home .close {
+    width: 100%; font-size: 16px; padding: 12px; border: none; border-radius: 12px; background: #f0eeea; color: #1f2328;
+  }
 </style>
 </head>
 <body>
@@ -37,6 +62,19 @@
   <div class="ring"></div>
   <div class="sub" id="loadingText">読み込み中…</div>
   <button id="reload" hidden>再読み込み</button>
+</div>
+<div id="home" hidden>
+  <div class="sheet" role="dialog" aria-label="ホーム画面に追加">
+    <h2>ホーム画面に追加</h2>
+    <div class="icons" id="homeIcons"></div>
+    <ol>
+      <li>上からアイコンを選ぶ</li>
+      <li>Safari の共有ボタン <svg class="share" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2f7cf6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/></svg> を押す</li>
+      <li>「ホーム画面に追加」を押す</li>
+    </ol>
+    <p class="note">Safari 以外（QR を読んだアプリの中など）で開いているときは、先に Safari で開いてください。</p>
+    <button class="close" id="homeClose">閉じる</button>
+  </div>
 </div>
 <script>
   // 名刺の記号（?c=）は ?t= として（c は Apps Script が予約している名前なので）、# 以降はそのまま名刺アプリへ渡す（# 以降はどこのサーバーにも送られない）。
@@ -52,7 +90,9 @@
   window.addEventListener('message', (ev) => {
     let host = '';
     try { host = new URL(ev.origin).hostname; } catch (e) { return; }
-    if (ev.data === 'meishi-ready' && /\.googleusercontent\.com$/.test(host)) hideLoading();
+    if (!/\.googleusercontent\.com$/.test(host)) return;
+    if (ev.data === 'meishi-ready') hideLoading();
+    if (ev.data === 'meishi-addhome') openHome();
   });
   setTimeout(() => {
     if (loading.classList.contains('done')) return;
@@ -61,6 +101,41 @@
   }, 15000);
   document.getElementById('reload').addEventListener('click', () => location.reload());
   setTimeout(hideLoading, 45000);
+
+  // ホーム画面に追加：名刺の画面の「＋」から開く。選んだアイコンをこのページのアイコンにしてから、Safari の「ホーム画面に追加」で追加してもらう。
+  // 選んだものはどこにも保存しない（追加したときのアイコンがそのまま残る）。
+  const ICONS = [
+    { file: 'apple-touch-icon.png', name: '名刺' },
+    { file: 'icon-face.png', name: '似顔絵' },
+    { file: 'icon-book.png', name: '本を読む人' }
+  ];
+  const home = document.getElementById('home');
+  const homeIcons = document.getElementById('homeIcons');
+  function setIcon(file) {
+    // iPhone が新しいアイコンを読むように、link を作り直す
+    const old = document.getElementById('touchIcon');
+    const link = document.createElement('link');
+    link.rel = 'apple-touch-icon';
+    link.id = 'touchIcon';
+    link.href = file;
+    old.parentNode.replaceChild(link, old);
+    for (const b of homeIcons.children) b.classList.toggle('on', b.dataset.file === file);
+  }
+  for (const ic of ICONS) {
+    const b = document.createElement('button');
+    b.dataset.file = ic.file;
+    b.setAttribute('aria-label', ic.name);
+    const img = document.createElement('img');
+    img.src = ic.file;
+    img.alt = ic.name;
+    b.appendChild(img);
+    b.addEventListener('click', () => setIcon(ic.file));
+    homeIcons.appendChild(b);
+  }
+  setIcon(ICONS[0].file);
+  function openHome() { home.hidden = false; }
+  document.getElementById('homeClose').addEventListener('click', () => { home.hidden = true; });
+  home.addEventListener('click', (ev) => { if (ev.target === home) home.hidden = true; });
 </script>
 </body>
 </html>
