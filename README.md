@@ -12,6 +12,7 @@ Google Apps Script で作ったウェブアプリを、Google の注意書きの
 | `chat/` | チャット | https://kimagure86.github.io/web-app/chat/ |
 | `tsundoku/` | 積読 | https://kimagure86.github.io/web-app/tsundoku/ |
 | `stock/` | ストック | https://kimagure86.github.io/web-app/stock/ |
+| `memo/` | めもろく（PC とスマホで1〜6面の窓に文章を書く） | https://kimagure86.github.io/web-app/memo/ |
 | `camera/` | 無音カメラ（このページだけで動く。Apps Script なし） | https://kimagure86.github.io/web-app/camera/ |
 
 以前のアドレス（`kimagure86/kiatsu`・`kimagure86/meishi`・`kimagure86/chat` のページ）は、ここへ転送するページとして残している。

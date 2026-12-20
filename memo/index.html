@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!-- maximum-scale=1：文字を打つときに iPhone が画面を拡大しないように -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="めもろく">
+<meta name="robots" content="noindex, nofollow">
+<title>めもろく</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #e4e7eb; overflow: hidden; }
+  iframe { display: block; border: 0; width: 100%; height: 100vh; height: 100dvh; }
+  /* アプリの画面が届くまでの「読み込み中」の表示 */
+  #loading {
+    position: fixed; inset: 0; z-index: 10; background: #e4e7eb;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    color: #2f3a45; transition: opacity 0.25s;
+  }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #loading .title { font-size: 20px; font-weight: 700; }
+  #loading .sub { font-size: 14px; color: #6a737d; }
+  #loading .ring {
+    width: 34px; height: 34px; border: 3px solid #cdd3d9; border-top-color: #e8b04a;
+    border-radius: 50%; animation: spin 0.9s linear infinite;
+  }
+  #loading button {
+    font-size: 15px; padding: 9px 16px; border: 1px solid #ccc; border-radius: 10px; background: #fff; color: #1f2328;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<!-- めもろくの本体（Google Apps Script）。中身の更新は gas-app リポジトリの apps/memo-grid で行う -->
+<iframe id="app" title="めもろく"></iframe>
+<div id="loading" role="status">
+  <div class="ring"></div>
+  <div class="title">めもろく</div>
+  <div class="sub" id="loadingText">読み込み中…</div>
+  <button id="reload" hidden>再読み込み</button>
+</div>
+<script>
+  // 自分のアドレスの # 以降（合言葉）を、そのままアプリへ渡す（# 以降はどこのサーバーにも送られない）。
+  // このページでは # 以降の中身を読んだり、記録したり、ほかへ送ったりしない。
+  document.getElementById('app').src = 'https://script.google.com/macros/s/AKfycbxmfRCSf4FtS2bdYqY8ccR9iqPwPo0kFs77kPoaX3ocA8vVr2U0vFPMQ4HRTQU43e-0/exec' + location.hash;
+
+  // アプリからの知らせは Google のアプリ表示用のアドレス（*.googleusercontent.com）から来たものだけ受け付ける
+  const fromApp = (ev) => {
+    try { return /\.googleusercontent\.com$/.test(new URL(ev.origin).hostname); } catch (e) { return false; }
+  };
+  const app = { win: null, origin: '' };
+
+  // スマホでキーボードが出ているときに、見えている範囲（高さと上端）をアプリへ知らせる。
+  // アプリは書いている段をその範囲に収める。
+  const sendViewport = () => {
+    if (!app.win) return;
+    const v = window.visualViewport;
+    const h = v ? v.height : window.innerHeight;
+    const top = (window.scrollY || 0) + (v ? v.offsetTop : 0);
+    app.win.postMessage({ type: 'memo-vv', h: Math.round(h), top: Math.round(top) }, app.origin);
+  };
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', sendViewport);
+    window.visualViewport.addEventListener('scroll', sendViewport);
+  }
+  window.addEventListener('scroll', sendViewport);
+
+  // 読み込み中の表示は、アプリから「準備できた」（'memo-ready'）の知らせが来たら消す
+  const loading = document.getElementById('loading');
+  const hideLoading = () => loading.classList.add('done');
+  window.addEventListener('message', (ev) => {
+    if (ev.data === 'memo-ready' && fromApp(ev)) {
+      app.win = ev.source; app.origin = ev.origin;
+      hideLoading();
+      sendViewport();
+    }
+  });
+  setTimeout(() => {
+    if (loading.classList.contains('done')) return;
+    document.getElementById('loadingText').textContent = '時間がかかっています…';
+    document.getElementById('reload').hidden = false;
+  }, 15000);
+  document.getElementById('reload').addEventListener('click', () => location.reload());
+  setTimeout(hideLoading, 45000);
+</script>
+</body>
+</html>
